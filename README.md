@@ -62,7 +62,7 @@ Tested with ProtonVPN and `linuxserver/qbittorrent`, but should work with other 
    LISTENING_PORT="6881"
    WGTUNNEL="10.2.0.1"
    LOGFILE="/var/log/natpmp_forward.log"
-   LOG_RETENTION_DAY=3
+   LOG_MAX_BYTES=5000000
    INTERVAL=45
 6. Save and set the script to run At Startup of Array.
 7. Reboot your array or run the script manually to test.
