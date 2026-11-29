@@ -67,7 +67,9 @@ Maintained by [sombreserotonin](https://github.com/sombreserotonin), with thanks
     INTERVAL=45
     ```
 
-    Keep `INTERVAL` below 60: Proton's mappings last 60 seconds and must be renewed before then.
+    Keep `INTERVAL` below 60: Proton's mappings last 60 seconds and must be renewed before then. The script checks these settings when it starts and stops with an `ERROR:` line if one is invalid.
+
+    Each setting can also be set as an environment variable instead of editing the file, for example `CONTAINER=transmission`. To forward ports for two containers, add a second User Script with a different `CONTAINER`, `LISTENING_PORT` and `LOGFILE`.
 
 4. Click **Save Changes** and set the schedule to **At Startup of Array**.
 5. Click **Run in Background** to start it now, or restart the array.
@@ -96,22 +98,37 @@ Maintained by [sombreserotonin](https://github.com/sombreserotonin), with thanks
 
 | Log message | Meaning |
 |---|---|
+| `ERROR: ...` | A setting at the top of the script is invalid. Fix it and run the script again. |
 | `Container 'qbittorrent' is NOT running.` | The container is stopped or restarting. The script keeps checking. |
+| `Container 'qbittorrent' not found, or Docker isn't ready yet.` | Normal for a minute after the array starts. If it keeps appearing, `CONTAINER` doesn't match any name in the list it prints. |
 | `natpmpc not found, installing...` | The container was recreated (usually an image update). It is reinstalled automatically. |
+| `natpmpc install failed.` | `apk` couldn't download the package, usually because the container has no DNS or internet access over the tunnel. The script retries every loop. |
+| `natpmpc not found and '...' is not Alpine-based` | The container image has no `apk`. Use an Alpine-based image such as `linuxserver/qbittorrent`. |
+| `natpmpc timed out after 30 seconds` | The VPN gateway didn't answer. Check the tunnel is up and `WGTUNNEL` is correct. |
 | `Failed to map port (TCP: ..., UDP: ...)` | The VPN didn't grant a port. Check that the tunnel is active, the server supports P2P and NAT-PMP was turned on in the config. |
 | `Another copy is already running. Exiting.` | The script is already running. Abort it in User Scripts first if you want to restart it. |
 
 ---
 
-## Upgrading from v0.2.0
+## Upgrading from v0.2.0 or v0.3.0
 
 1. In User Scripts, edit the script, paste the new version over the old one and save.
-2. If you copied your old settings across, replace `LOG_RETENTION_DAY=3` with `LOG_MAX_BYTES=5000000`.
+2. Coming from v0.2.0: if you copied your old settings across, replace `LOG_RETENTION_DAY=3` with `LOG_MAX_BYTES=5000000`.
 3. Click **Abort Script**, then **Run in Background**.
 
 ---
 
 ## Changelog
+
+### v0.3.1
+
+Thanks to [gautamk](https://github.com/gautamk) for the ideas in this release ([#7](https://github.com/sombreserotonin/p2p-port-forward/pull/7)).
+
+- Settings are checked at startup, with a clear `ERROR:` if one is invalid.
+- Settings can be overridden with environment variables.
+- One copy can run per container, so two containers can each have their own script.
+- Clearer messages when the container doesn't exist (lists the running containers), isn't Alpine-based, or the `natpmpc` install fails.
+- A timed-out `natpmpc` request is now logged as a timeout instead of empty output.
 
 ### v0.3.0
 
