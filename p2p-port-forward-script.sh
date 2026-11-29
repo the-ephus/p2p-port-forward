@@ -2,7 +2,8 @@
 
 # CONFIGURATION (each can also be set as an environment variable, e.g. CONTAINER=transmission)
 CONTAINER="${CONTAINER:-qbittorrent}" # exact name of your torrent container in unRAID
-LISTENING_PORT="${LISTENING_PORT:-6881}" # port that your torrent client is expecting to listen on for p2p connections
+LISTENING_PORT="${LISTENING_PORT:-6881}" # host port mapped to the container in the Docker tab (Proton delivers incoming traffic here)
+WEBUI_PORT="${WEBUI_PORT:-8080}" # qBittorrent WebUI port inside the container, used to set its listening port
 WGTUNNEL="${WGTUNNEL:-10.2.0.1}" # wireguard local tunnel network pool, found in unRAID VPN manager. Copy this address and change the final octet to 1 instead of 0.
 LOGFILE="${LOGFILE:-/var/log/natpmp_forward.log}" # /var/log will log to RAM, which is ideal. Avoid logging to the USB flash drive.
 LOG_MAX_BYTES="${LOG_MAX_BYTES:-5000000}" # log is cleared once it gets bigger than this (5 MB)
@@ -14,9 +15,50 @@ mkdir -p "$(dirname "$LOGFILE")"
 fail() { echo "ERROR: $1" | tee -a "$LOGFILE"; exit 1; }
 [[ "$CONTAINER" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || fail "CONTAINER '$CONTAINER' is not a valid container name."
 [[ "$LISTENING_PORT" =~ ^[1-9][0-9]*$ ]] && (( LISTENING_PORT <= 65535 )) || fail "LISTENING_PORT must be a number from 1 to 65535."
+[[ "$WEBUI_PORT" =~ ^[1-9][0-9]*$ ]] && (( WEBUI_PORT <= 65535 )) || fail "WEBUI_PORT must be a number from 1 to 65535."
 [[ "$WGTUNNEL" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || fail "WGTUNNEL '$WGTUNNEL' is not an IP address (for example 10.2.0.1)."
 [[ "$INTERVAL" =~ ^[1-9][0-9]*$ ]] && (( INTERVAL >= 5 && INTERVAL < 60 )) || fail "INTERVAL must be from 5 to 59 seconds (Proton mappings last 60s)."
 [[ "$LOG_MAX_BYTES" =~ ^[1-9][0-9]*$ ]] || fail "LOG_MAX_BYTES must be a positive number."
+
+# Firewall rules added by this script carry this comment, so they can be found and replaced
+TAG="p2p-port-forward:$CONTAINER"
+
+# Delete this script's rules from a chain: remove_rules <table> <chain>
+remove_rules() {
+    local n
+    for n in $(iptables -w -t "$1" -L "$2" -n --line-numbers 2>/dev/null | grep -F "/* $TAG */" | awk '{print $1}' | sort -rn); do
+        iptables -w -t "$1" -D "$2" "$n"
+    done
+}
+
+# Check (-C) or insert (-I) the rules that send LISTENING_PORT to the forwarded port: forward_rules <-C|-I> <container IP> <port>
+# Proton delivers to LISTENING_PORT, Docker's own rule would send that to the container's LISTENING_PORT, and Docker drops
+# traffic to ports the container doesn't publish, so both a DNAT and an ACCEPT are needed
+forward_rules() {
+    local proto status=0
+    for proto in tcp udp; do
+        iptables -w -t nat "$1" DOCKER -p "$proto" --dport "$LISTENING_PORT" -m comment --comment "$TAG" -j DNAT --to-destination "$2:$3" || status=1
+        iptables -w "$1" DOCKER-USER -d "$2" -p "$proto" --dport "$3" -m comment --comment "$TAG" -j ACCEPT || status=1
+    done
+    return $status
+}
+
+# Set qBittorrent's listening port through the WebUI API: set_client_port <port>
+set_client_port() {
+    local current code
+    current=$(timeout 30 docker exec "$CONTAINER" curl -s "http://localhost:$WEBUI_PORT/api/v2/app/preferences" | grep -oP '"listen_port":\K[0-9]+')
+    if [[ -z "$current" ]]; then
+        echo "Could not read qBittorrent's settings. Check WEBUI_PORT and tick 'Bypass authentication for clients on localhost' in qBittorrent's WebUI settings." | tee -a "$LOGFILE"
+        return 1
+    fi
+    [[ "$current" == "$1" ]] && return 0
+    code=$(timeout 30 docker exec "$CONTAINER" curl -s -o /dev/null -w '%{http_code}' --data-urlencode "json={\"listen_port\":$1}" "http://localhost:$WEBUI_PORT/api/v2/app/setPreferences")
+    if [[ "$code" != "200" ]]; then
+        echo "Could not set qBittorrent's listening port (HTTP ${code:-no response})." | tee -a "$LOGFILE"
+        return 1
+    fi
+    echo "qBittorrent listening port changed from $current to $1" | tee -a "$LOGFILE"
+}
 
 # Only one copy per container may run (array restarts can start a second one)
 exec 9>"/var/run/natpmp_forward_${CONTAINER}.lock"
@@ -52,16 +94,16 @@ fi
             continue
         fi
 
-        # Reinstall natpmpc if the container was recreated (image updates)
-        if ! timeout 30 docker exec "$CONTAINER" which natpmpc &>/dev/null; then
+        # Reinstall natpmpc and curl if the container was recreated (image updates)
+        if ! timeout 30 docker exec "$CONTAINER" which natpmpc curl &>/dev/null; then
             if ! timeout 30 docker exec "$CONTAINER" which apk &>/dev/null; then
                 echo "natpmpc not found and '$CONTAINER' is not Alpine-based, so it can't be installed. Use an Alpine-based image such as linuxserver/qbittorrent." | tee -a "$LOGFILE"
                 sleep "$INTERVAL"
                 continue
             fi
             echo "natpmpc not found, installing in container '$CONTAINER'..." | tee -a "$LOGFILE"
-            timeout 120 docker exec "$CONTAINER" apk add --no-cache libnatpmp >> "$LOGFILE" 2>&1
-            if ! timeout 30 docker exec "$CONTAINER" which natpmpc &>/dev/null; then
+            timeout 120 docker exec "$CONTAINER" apk add --no-cache libnatpmp curl >> "$LOGFILE" 2>&1
+            if ! timeout 30 docker exec "$CONTAINER" which natpmpc curl &>/dev/null; then
                 echo "natpmpc install failed. Check the apk output above: the container may have no DNS or internet access." | tee -a "$LOGFILE"
                 sleep "$INTERVAL"
                 continue
@@ -92,6 +134,23 @@ fi
             echo "VPN port mapped: TCP $TCP_PORT and UDP $UDP_PORT differ, both to $LISTENING_PORT" | tee -a "$LOGFILE"
         else
             echo "VPN port mapped successfully: $UDP_PORT to $LISTENING_PORT" >> "$LOGFILE"
+
+            # Send LISTENING_PORT to the forwarded port in the container, and tell qBittorrent to listen there
+            CONTAINER_IP=$(timeout 30 docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$CONTAINER" 2>/dev/null | awk '{print $1}')
+            if [[ -z "$CONTAINER_IP" ]]; then
+                echo "Could not find the IP address of '$CONTAINER'. Its Network Type must be a custom network such as wg0." | tee -a "$LOGFILE"
+            else
+                if ! forward_rules -C "$CONTAINER_IP" "$UDP_PORT" 2>/dev/null; then
+                    remove_rules nat DOCKER
+                    remove_rules filter DOCKER-USER
+                    if forward_rules -I "$CONTAINER_IP" "$UDP_PORT" 2>> "$LOGFILE"; then
+                        echo "Firewall rules set: $LISTENING_PORT to $CONTAINER_IP:$UDP_PORT" | tee -a "$LOGFILE"
+                    else
+                        echo "Could not add the firewall rules. Check the iptables errors above this line." | tee -a "$LOGFILE"
+                    fi
+                fi
+                set_client_port "$UDP_PORT"
+            fi
         fi
         echo "" >> "$LOGFILE"
 
