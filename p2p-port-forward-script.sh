@@ -9,6 +9,10 @@ LOGFILE="${LOGFILE:-/var/log/natpmp_forward.log}" # /var/log will log to RAM, wh
 LOG_MAX_BYTES="${LOG_MAX_BYTES:-5000000}" # log is cleared once it gets bigger than this (5 MB)
 INTERVAL="${INTERVAL:-45}" # script loop frequency, in seconds. Proton mappings only last 60s, so keep this under 60
 
+# Unraid releases this script has been tested on. On other releases it still runs, but it shows one warning
+# notification, because Unraid updates change Docker and its firewall chains, which the forwarding rules rely on.
+TESTED_UNRAID="7.4.0"
+
 mkdir -p "$(dirname "$LOGFILE")"
 
 # Check the settings before starting
@@ -43,6 +47,12 @@ forward_rules() {
     return $status
 }
 
+# Remove this script's forwarding rules (when it stops, or while the container is down, since its IP can go to another container)
+clear_forwarding() {
+    remove_rules nat DOCKER
+    remove_rules filter DOCKER-USER
+}
+
 # Set qBittorrent's listening port through the WebUI API: set_client_port <port>
 set_client_port() {
     local current code
@@ -70,8 +80,26 @@ fi
 # Everything below runs with the lock hidden from child processes (9>&- at the end),
 # so an aborted script never leaves a leftover sleep or docker command holding it
 {
+    # Remove the forwarding rules when the script is aborted or stopped
+    trap 'kill $! 2>/dev/null; clear_forwarding; exit 0' TERM INT
+
+    # User Scripts' "Abort Script" button ends the script with kill -9 (the TERM it sends first goes to the shell
+    # that started the script, not to the script), and a trap can't catch that. A detached watcher survives the
+    # kill and removes the rules once this script is gone, however it ended.
+    export -f remove_rules clear_forwarding; export TAG
+    setsid bash -c 'while kill -0 "$0" 2>/dev/null; do sleep 2; done; clear_forwarding' "$$" </dev/null >/dev/null 2>&1 &
+
     # Give Docker time to start the containers after the array starts
-    sleep 60
+    sleep 60 & wait $!
+
+    # Log the versions in use, and warn once if this Unraid release hasn't been tested
+    UNRAID_VERSION=$(sed -n 's/^version="\(.*\)"$/\1/p' /etc/unraid-version 2>/dev/null)
+    echo "Unraid ${UNRAID_VERSION:-unknown}, Docker $(timeout 30 docker version --format '{{.Server.Version}}' 2>/dev/null || echo unknown), $(iptables -V 2>/dev/null)" | tee -a "$LOGFILE"
+    if [[ " $TESTED_UNRAID " != *" ${UNRAID_VERSION:-unknown} "* ]]; then
+        MESSAGE="Not tested on Unraid ${UNRAID_VERSION:-unknown} (tested on: $TESTED_UNRAID). Check that qBittorrent shows as connectable."
+        echo "WARNING: $MESSAGE" | tee -a "$LOGFILE"
+        /usr/local/emhttp/webGui/scripts/notify -e "p2p-port-forward" -s "p2p-port-forward: untested Unraid release" -d "$MESSAGE" -i "warning" &>/dev/null
+    fi
 
     while true; do
 
@@ -90,7 +118,8 @@ fi
             else
                 echo "Container '$CONTAINER' not found, or Docker isn't ready yet. Running containers: $(timeout 30 docker ps --format '{{.Names}}' 2>/dev/null | paste -sd ' ')" | tee -a "$LOGFILE"
             fi
-            sleep "$INTERVAL"
+            clear_forwarding
+            sleep "$INTERVAL" & wait $!
             continue
         fi
 
@@ -98,14 +127,14 @@ fi
         if ! timeout 30 docker exec "$CONTAINER" which natpmpc curl &>/dev/null; then
             if ! timeout 30 docker exec "$CONTAINER" which apk &>/dev/null; then
                 echo "natpmpc not found and '$CONTAINER' is not Alpine-based, so it can't be installed. Use an Alpine-based image such as linuxserver/qbittorrent." | tee -a "$LOGFILE"
-                sleep "$INTERVAL"
+                sleep "$INTERVAL" & wait $!
                 continue
             fi
             echo "natpmpc not found, installing in container '$CONTAINER'..." | tee -a "$LOGFILE"
             timeout 120 docker exec "$CONTAINER" apk add --no-cache libnatpmp curl >> "$LOGFILE" 2>&1
             if ! timeout 30 docker exec "$CONTAINER" which natpmpc curl &>/dev/null; then
                 echo "natpmpc install failed. Check the apk output above: the container may have no DNS or internet access." | tee -a "$LOGFILE"
-                sleep "$INTERVAL"
+                sleep "$INTERVAL" & wait $!
                 continue
             fi
         fi
@@ -141,8 +170,7 @@ fi
                 echo "Could not find the IP address of '$CONTAINER'. Its Network Type must be a custom network such as wg0." | tee -a "$LOGFILE"
             else
                 if ! forward_rules -C "$CONTAINER_IP" "$UDP_PORT" 2>/dev/null; then
-                    remove_rules nat DOCKER
-                    remove_rules filter DOCKER-USER
+                    clear_forwarding
                     if forward_rules -I "$CONTAINER_IP" "$UDP_PORT" 2>> "$LOGFILE"; then
                         echo "Firewall rules set: $LISTENING_PORT to $CONTAINER_IP:$UDP_PORT" | tee -a "$LOGFILE"
                     else
@@ -154,6 +182,6 @@ fi
         fi
         echo "" >> "$LOGFILE"
 
-        sleep "$INTERVAL"
+        sleep "$INTERVAL" & wait $!
     done
 } 9>&-
