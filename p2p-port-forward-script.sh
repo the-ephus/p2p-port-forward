@@ -174,8 +174,12 @@ fi
             echo "VPN port mapped successfully: $UDP_PORT to $LISTENING_PORT" >> "$LOGFILE"
 
             # Send LISTENING_PORT to the forwarded port in the container, and tell qBittorrent to listen there
+            # Look the IP up again: the install and mapping above can take minutes
+            CONTAINER_IP=$(timeout 30 docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$CONTAINER" 2>/dev/null | awk '{print $1}')
             if [[ -z "$CONTAINER_IP" ]]; then
                 echo "Could not find the IP address of '$CONTAINER'. Its Network Type must be a custom network such as wg0." | tee -a "$LOGFILE"
+                clear_forwarding
+                RULES_IP=""
             else
                 if ! forward_rules -C "$CONTAINER_IP" "$UDP_PORT" 2>/dev/null; then
                     clear_forwarding
