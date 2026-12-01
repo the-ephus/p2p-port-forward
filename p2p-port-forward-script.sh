@@ -119,8 +119,17 @@ fi
                 echo "Container '$CONTAINER' not found, or Docker isn't ready yet. Running containers: $(timeout 30 docker ps --format '{{.Names}}' 2>/dev/null | paste -sd ' ')" | tee -a "$LOGFILE"
             fi
             clear_forwarding
+            RULES_IP=""
             sleep "$INTERVAL" & wait $!
             continue
+        fi
+
+        # A recreated container (image update) can get a new IP, and its old IP can go to another container:
+        # drop rules that point at the old one now, before steps below that may fail and skip the rest of the loop
+        CONTAINER_IP=$(timeout 30 docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$CONTAINER" 2>/dev/null | awk '{print $1}')
+        if [[ -n "$RULES_IP" && "$CONTAINER_IP" != "$RULES_IP" ]]; then
+            clear_forwarding
+            RULES_IP=""
         fi
 
         # Reinstall natpmpc and curl if the container was recreated (image updates)
@@ -165,13 +174,13 @@ fi
             echo "VPN port mapped successfully: $UDP_PORT to $LISTENING_PORT" >> "$LOGFILE"
 
             # Send LISTENING_PORT to the forwarded port in the container, and tell qBittorrent to listen there
-            CONTAINER_IP=$(timeout 30 docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$CONTAINER" 2>/dev/null | awk '{print $1}')
             if [[ -z "$CONTAINER_IP" ]]; then
                 echo "Could not find the IP address of '$CONTAINER'. Its Network Type must be a custom network such as wg0." | tee -a "$LOGFILE"
             else
                 if ! forward_rules -C "$CONTAINER_IP" "$UDP_PORT" 2>/dev/null; then
                     clear_forwarding
                     if forward_rules -I "$CONTAINER_IP" "$UDP_PORT" 2>> "$LOGFILE"; then
+                        RULES_IP="$CONTAINER_IP"
                         echo "Firewall rules set: $LISTENING_PORT to $CONTAINER_IP:$UDP_PORT" | tee -a "$LOGFILE"
                     else
                         echo "Could not add the firewall rules. Check the iptables errors above this line." | tee -a "$LOGFILE"
