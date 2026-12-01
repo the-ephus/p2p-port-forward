@@ -181,10 +181,11 @@ fi
                 clear_forwarding
                 RULES_IP=""
             else
+                # Rules from here on point at this IP, whether they were already there (e.g. after upgrading the script) or are added now
+                RULES_IP="$CONTAINER_IP"
                 if ! forward_rules -C "$CONTAINER_IP" "$UDP_PORT" 2>/dev/null; then
                     clear_forwarding
                     if forward_rules -I "$CONTAINER_IP" "$UDP_PORT" 2>> "$LOGFILE"; then
-                        RULES_IP="$CONTAINER_IP"
                         echo "Firewall rules set: $LISTENING_PORT to $CONTAINER_IP:$UDP_PORT" | tee -a "$LOGFILE"
                     else
                         echo "Could not add the firewall rules. Check the iptables errors above this line." | tee -a "$LOGFILE"
