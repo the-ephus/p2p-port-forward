@@ -9,9 +9,11 @@ LOGFILE="${LOGFILE:-/var/log/natpmp_forward.log}" # /var/log will log to RAM, wh
 LOG_MAX_BYTES="${LOG_MAX_BYTES:-5000000}" # log is cleared once it gets bigger than this (5 MB)
 INTERVAL="${INTERVAL:-45}" # script loop frequency, in seconds. Proton mappings only last 60s, so keep this under 60
 
-# Unraid releases this script has been tested on. On other releases it still runs, but it shows one warning
+# Unraid releases this script has been tested on, separated by spaces. It needs Unraid 7.4 or later. It still runs on
+# releases below 7.4, newer than the newest one listed here, or pre-releases (beta, rc), but shows one warning
 # notification, because Unraid updates change Docker and its firewall chains, which the forwarding rules rely on.
-TESTED_UNRAID="7.4.0"
+TESTED_UNRAID="${TESTED_UNRAID:-7.4.0 7.4.1}"
+MIN_UNRAID="7.4"
 
 mkdir -p "$(dirname "$LOGFILE")"
 
@@ -23,6 +25,12 @@ fail() { echo "ERROR: $1" | tee -a "$LOGFILE"; exit 1; }
 [[ "$WGTUNNEL" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || fail "WGTUNNEL '$WGTUNNEL' is not an IP address (for example 10.2.0.1)."
 [[ "$INTERVAL" =~ ^[1-9][0-9]*$ ]] && (( INTERVAL >= 5 && INTERVAL < 60 )) || fail "INTERVAL must be from 5 to 59 seconds (Proton mappings last 60s)."
 [[ "$LOG_MAX_BYTES" =~ ^[1-9][0-9]*$ ]] || fail "LOG_MAX_BYTES must be a positive number."
+[[ "$TESTED_UNRAID" =~ ^[0-9]+(\.[0-9]+)*( [0-9]+(\.[0-9]+)*)*$ ]] || fail "TESTED_UNRAID must be release numbers separated by spaces, for example \"7.4.0 7.4.1\"."
+
+# True if release number $1 is lower than $2 (numbers only, such as 7.4.1; 7.10 is newer than 7.9)
+version_lt() {
+    [[ "$1" != "$2" && "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" == "$1" ]]
+}
 
 # Firewall rules added by this script carry this comment, so they can be found and replaced
 TAG="p2p-port-forward:$CONTAINER"
@@ -92,13 +100,25 @@ fi
     # Give Docker time to start the containers after the array starts
     sleep 60 & wait $!
 
-    # Log the versions in use, and warn once if this Unraid release hasn't been tested
+    # Log the versions in use, and warn once if this Unraid release is older than 7.4 or hasn't been tested
     UNRAID_VERSION=$(sed -n 's/^version="\(.*\)"$/\1/p' /etc/unraid-version 2>/dev/null)
     echo "Unraid ${UNRAID_VERSION:-unknown}, Docker $(timeout 30 docker version --format '{{.Server.Version}}' 2>/dev/null || echo unknown), $(iptables -V 2>/dev/null)" | tee -a "$LOGFILE"
-    if [[ " $TESTED_UNRAID " != *" ${UNRAID_VERSION:-unknown} "* ]]; then
-        MESSAGE="Not tested on Unraid ${UNRAID_VERSION:-unknown} (tested on: $TESTED_UNRAID). Check that qBittorrent shows as connectable."
+    UNRAID_NUMBER="${UNRAID_VERSION%%[!0-9.]*}" # 7.4.1-rc.1 -> 7.4.1
+    NEWEST_TESTED=$(tr ' ' '\n' <<< "$TESTED_UNRAID" | sort -V | tail -n1)
+    MESSAGE=""
+    if [[ ! "$UNRAID_NUMBER" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+        TITLE="untested Unraid release"
+        MESSAGE="Could not read the Unraid release from /etc/unraid-version, so it may not be tested (newest tested: $NEWEST_TESTED). Check that qBittorrent shows as connectable."
+    elif version_lt "$UNRAID_NUMBER" "$MIN_UNRAID"; then
+        TITLE="unsupported Unraid release"
+        MESSAGE="Unraid $UNRAID_VERSION is not supported: this script needs Unraid $MIN_UNRAID or later. Update Unraid."
+    elif version_lt "$NEWEST_TESTED" "$UNRAID_NUMBER" || [[ "$UNRAID_NUMBER" != "$UNRAID_VERSION" ]]; then
+        TITLE="untested Unraid release"
+        MESSAGE="Not tested on Unraid $UNRAID_VERSION (newest tested: $NEWEST_TESTED). Check that qBittorrent shows as connectable."
+    fi
+    if [[ -n "$MESSAGE" ]]; then
         echo "WARNING: $MESSAGE" | tee -a "$LOGFILE"
-        /usr/local/emhttp/webGui/scripts/notify -e "p2p-port-forward" -s "p2p-port-forward: untested Unraid release" -d "$MESSAGE" -i "warning" &>/dev/null
+        /usr/local/emhttp/webGui/scripts/notify -e "p2p-port-forward" -s "p2p-port-forward: $TITLE" -d "$MESSAGE" -i "warning" &>/dev/null
     fi
 
     # The lock means no other copy runs for this container, so any rule with this script's tag is left over

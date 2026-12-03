@@ -56,7 +56,7 @@ A pending qBittorrent change adds a NAT-PMP gateway setting, which would let qBi
 - **ProtonVPN paid plan** (or another VPN that supports NAT-PMP port forwarding)
 - **qBittorrent in an Alpine-based container** such as `linuxserver/qbittorrent` (`natpmpc` and `curl` are installed with `apk`)
 - **User Scripts** plugin
-- **unRAID 6.12+** (built-in WireGuard). See [Tested versions](#tested-versions) for the releases it has been tested on.
+- **Unraid 7.4 or later**. See [Tested versions](#tested-versions) for the releases it has been tested on.
 
 ---
 
@@ -136,7 +136,8 @@ A pending qBittorrent change adds a NAT-PMP gateway setting, which would let qBi
 
 | Log message | Meaning |
 |---|---|
-| `WARNING: Not tested on Unraid ...` | This Unraid release isn't in [Tested versions](#tested-versions). The script keeps running; check that qBittorrent turns connectable, and report the result in an issue either way. |
+| `WARNING: Not tested on Unraid ...` | This Unraid release is newer than the newest one in [Tested versions](#tested-versions), or is a beta or release candidate. The script keeps running; check that qBittorrent turns connectable, and report the result in an issue either way. |
+| `WARNING: Unraid ... is not supported` | The script needs Unraid 7.4 or later. It keeps running, but update Unraid. |
 | `ERROR: ...` | A setting at the top of the script is invalid. Fix it and run the script again. |
 | `Container 'qbittorrent' is NOT running.` | The container is stopped or restarting. The script keeps checking. |
 | `Container 'qbittorrent' not found, or Docker isn't ready yet.` | Normal for a minute after the array starts. If it keeps appearing, `CONTAINER` doesn't match any name in the list it prints. |
@@ -180,16 +181,16 @@ Replace `qbittorrent` with your `CONTAINER` name. `iptables -S` prints the comme
 
 ## Tested versions
 
-The script depends on how Unraid's Docker sets up its firewall chains, and that changes between releases: v0.4.0 was needed because newer Docker drops traffic to ports a container doesn't publish ([#9](https://github.com/sombreserotonin/p2p-port-forward/issues/9)). So it has been tested on these versions, and it warns (in the log and as an Unraid notification) when it starts on an Unraid release that isn't listed in `TESTED_UNRAID`:
+The script depends on how Unraid's Docker sets up its firewall chains, and that changes between releases: v0.4.0 was needed because newer Docker drops traffic to ports a container doesn't publish ([#9](https://github.com/sombreserotonin/p2p-port-forward/issues/9)). So it has been tested on these versions, and it warns (in the log and as an Unraid notification) when it starts on an Unraid release below 7.4, newer than the newest release listed in `TESTED_UNRAID`, or a beta or release candidate:
 
 | Component | Tested version |
 |---|---|
-| Unraid | 7.4.0 (Docker 29.8.2, iptables 1.8.13 legacy) |
+| Unraid | 7.4.0 and 7.4.1 (Docker 29.8.2, iptables 1.8.13 legacy) |
 | qBittorrent image | `lscr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls491` |
 | `natpmpc` | libnatpmp 20230423 from Alpine 3.24 (installed by the script) |
 | VPN | ProtonVPN WireGuard config with NAT-PMP |
 
-To keep a working setup working, set the container's **Repository** to a tested tag instead of `latest`, and update Unraid and the image when a new combination has been confirmed. If it works for you on another release, open an issue with the version line from the start of the log so it can be added.
+To keep a working setup working, set the container's **Repository** to a tested tag instead of `latest`, and update Unraid and the image when a new combination has been confirmed. If it works for you on another release, open an issue with the version line from the start of the log so it can be added. Until then, you can add the release to `TESTED_UNRAID` (for example `TESTED_UNRAID="7.4.0 7.4.1 7.5.0"`) to stop the warning.
 
 ---
 
@@ -218,7 +219,7 @@ The tunnel this script uses is an outgoing VPN for containers. It is not a way t
 
 - Removes its firewall rules when it is aborted (including with User Scripts' Abort button), and while the container is stopped or being recreated, so a new container that gets the same IP address doesn't receive the forwarded traffic.
 - Removes rules left over from an earlier run (or from v0.4.0) when it starts.
-- Logs the Unraid, Docker and iptables versions at start, and shows a warning notification on Unraid releases it hasn't been tested on. New setting: `TESTED_UNRAID`.
+- Requires Unraid 7.4 or later. Logs the Unraid, Docker and iptables versions at start, and shows a warning notification on releases below 7.4 and on releases newer than the newest tested one. New setting: `TESTED_UNRAID`.
 - README: comparison with Gluetun, the `--dns` step, VPN Manager's name rules, tested versions, and remote access options.
 
 ### v0.4.0
