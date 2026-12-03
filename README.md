@@ -219,6 +219,7 @@ The tunnel this script uses is an outgoing VPN for containers. It is not a way t
 
 - Removes its firewall rules when it is aborted (including with User Scripts' Abort button), and while the container is stopped or being recreated, so a new container that gets the same IP address doesn't receive the forwarded traffic.
 - Removes rules left over from an earlier run (or from v0.4.0) when it starts.
+- Deletes its rules by their full rule instead of by line number, so two copies of the script (one per container) clearing at the same moment can't delete each other's rules or Docker's.
 - Requires Unraid 7.4 or later. Logs the Unraid, Docker and iptables versions at start, and shows a warning notification on releases below 7.4 and on releases newer than the newest tested one. New setting: `TESTED_UNRAID`.
 - README: comparison with Gluetun, the `--dns` step, VPN Manager's name rules, tested versions, and remote access options.
 

@@ -36,10 +36,16 @@ version_lt() {
 TAG="p2p-port-forward:$CONTAINER"
 
 # Delete this script's rules from a chain: remove_rules <table> <chain>
+# Each rule is deleted by its full rule spec, not by line number, so a second copy of the script (for another
+# container) or Docker changing the chain at the same moment can't make it delete the wrong rule
 remove_rules() {
-    local n
-    for n in $(iptables -w -t "$1" -L "$2" -n --line-numbers 2>/dev/null | grep -F "/* $TAG */" | awk '{print $1}' | sort -rn); do
-        iptables -w -t "$1" -D "$2" "$n"
+    local rule rules
+    mapfile -t rules < <(iptables -w -t "$1" -S "$2" 2>/dev/null)
+    for rule in "${rules[@]}"; do
+        rule="${rule//\"/}" # iptables -S quotes the comment; the tag has no spaces, so the quotes can go
+        [[ "$rule " == "-A $2 "*" --comment $TAG "* ]] || continue
+        # shellcheck disable=SC2086 # split the rule into its arguments
+        iptables -w -t "$1" -D ${rule#-A }
     done
 }
 
