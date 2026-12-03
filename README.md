@@ -6,38 +6,6 @@ Maintained by [sombreserotonin](https://github.com/sombreserotonin), with thanks
 
 ---
 
-## Before you start: two different designs
-
-This script works with Unraid's **VPN Manager**, which connects the Unraid server itself to your VPN provider and lets containers on `Custom: wg0` use that connection. Container VPNs such as **Gluetun** connect only one container's network to the provider and keep the Unraid server out of it. Both can get a forwarded port from Proton, but they protect different things:
-
-| | VPN Manager + this script | Gluetun |
-|---|---|---|
-| Where the tunnel runs | On the Unraid host (`wg0`), shared by every container on `Custom: wg0` | Inside the Gluetun container; qBittorrent shares its network |
-| If the tunnel drops | Containers on `wg0` lose internet access (Unraid's routing kill switch) | Gluetun's firewall blocks all traffic outside the tunnel |
-| DNS lookups | Go to your normal DNS server, outside the tunnel, unless you add `--dns` ([Step 3](#step-3-put-the-torrent-container-on-the-tunnel)) | Go through the tunnel |
-| Your LAN and the Unraid server | qBittorrent can reach your LAN and the Unraid web UI, SSH and SMB | Your LAN is blocked unless you allow it with `FIREWALL_OUTBOUND_SUBNETS`; the Unraid host stays reachable on its Docker bridge address |
-| Traffic arriving through the tunnel | `wg0` has no firewall: any Unraid service listening on all addresses answers on the tunnel address too | Only the forwarded port is opened |
-| Port forwarding | This script: runs as root on the host, installs `natpmpc` in the container and adds host firewall rules | Built in: `VPN_PORT_FORWARDING=on` and one command that sets qBittorrent's port |
-
-Why it matters: with VPN Manager, the server and the VPN provider's network are directly connected, and a compromised or misbehaving torrent client sits next to your server and LAN. With Gluetun, the torrent client only sees the tunnel.
-
-This script is a good fit when you want several containers to share one tunnel (one VPN device slot) and prefer to manage the tunnel in Unraid's UI. If qBittorrent shouldn't reach your server or LAN, or you'd rather not run a root script on the host, use Gluetun instead. Its port forwarding for Proton is two settings:
-
-```
-VPN_PORT_FORWARDING=on
-VPN_PORT_FORWARDING_UP_COMMAND=/bin/sh -c 'wget -O- -nv --retry-connrefused --post-data "json={\"listen_port\":{{PORT}},\"current_network_interface\":\"{{VPN_INTERFACE}}\",\"random_port\":false,\"upnp\":false}" http://127.0.0.1:8080/api/v2/app/setPreferences'
-```
-
-qBittorrent then runs with **Network Type** `Container: gluetun` and, as with this script, needs **Bypass authentication for clients on localhost**. Guides:
-
-- Gluetun port forwarding: https://github.com/qdm12/gluetun-wiki/blob/main/setup/advanced/vpn-port-forwarding.md
-- Gluetun with ProtonVPN: https://github.com/qdm12/gluetun-wiki/blob/main/setup/providers/protonvpn.md
-- Gluetun on Unraid with qBittorrent (binhex's migration guide, with Community Apps templates): https://github.com/binhex/documentation/blob/master/docker/various/ARCHIVE.md
-
-A pending qBittorrent change adds a NAT-PMP gateway setting, which would let qBittorrent request and renew the port by itself, without this script or a Gluetun command: https://github.com/qbittorrent/qBittorrent/pull/22693
-
----
-
 ## Features
 
 - Requests a forwarded port from your VPN over NAT-PMP every 45 seconds
@@ -194,6 +162,22 @@ To keep a working setup working, set the container's **Repository** to a tested 
 
 ---
 
+## Compared with Gluetun
+
+This script works with Unraid's **VPN Manager**, which connects the Unraid server itself to your VPN provider and lets containers on `Custom: wg0` use that connection. Container VPNs such as Gluetun connect only one container's network to the provider. What that means for security:
+
+| | VPN Manager + this script | Gluetun |
+|---|---|---|
+| Where the tunnel runs | On the Unraid host (`wg0`), shared by every container on `Custom: wg0` | Inside the Gluetun container; qBittorrent shares its network |
+| If the tunnel drops | Containers on `wg0` lose internet access (Unraid's routing kill switch) | Gluetun's firewall blocks all traffic outside the tunnel |
+| DNS lookups | Go through the tunnel with the `--dns` setting from [Step 3](#step-3-put-the-torrent-container-on-the-tunnel); without it, to your normal DNS server outside the tunnel | Go through the tunnel |
+| Your LAN and the Unraid server | qBittorrent can reach your LAN and the Unraid web UI, SSH and SMB | Your LAN is blocked unless you allow it; the Unraid host stays reachable on its Docker bridge address |
+| Traffic arriving through the tunnel | `wg0` has no firewall: any Unraid service listening on all addresses answers on the tunnel address too | Only the forwarded port is opened |
+
+So with VPN Manager, the torrent client and the VPN provider's network sit next to your server and LAN.
+
+---
+
 ## Remote access is a different tunnel
 
 The tunnel this script uses is an outgoing VPN for containers. It is not a way to reach your server from outside, and the forwarded port should only ever reach qBittorrent. Unraid's docs say: "Never expose the WebGUI directly to the internet. Instead, use secure remote access solutions: Tailscale is a recommended option" (https://docs.unraid.net/unraid-os/system-administration/secure-your-server/security-fundamentals/). The options:
@@ -221,7 +205,7 @@ The tunnel this script uses is an outgoing VPN for containers. It is not a way t
 - Removes rules left over from an earlier run (or from v0.4.0) when it starts.
 - Deletes its rules by their full rule instead of by line number, so two copies of the script (one per container) clearing at the same moment can't delete each other's rules or Docker's.
 - Requires Unraid 7.4 or later. Logs the Unraid, Docker and iptables versions at start, and shows a warning notification on releases below 7.4 and on releases newer than the newest tested one. New setting: `TESTED_UNRAID`.
-- README: comparison with Gluetun, the `--dns` step, VPN Manager's name rules, tested versions, and remote access options.
+- README: the `--dns` step, VPN Manager's name rules, tested versions, a short comparison with Gluetun, and remote access options.
 
 ### v0.4.0
 
