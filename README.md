@@ -170,11 +170,11 @@ iptables -t nat -S DOCKER | grep p2p-port-forward; iptables -S DOCKER-USER | gre
 The script removes its rules within a few seconds of being aborted or stopped, and within one `INTERVAL` of the container stopping, because a stopped container's IP address can be given to another container. (A small watcher process does the cleanup, because User Scripts' **Abort Script** ends the script with `kill -9`, which the script itself can't react to.) To remove them by hand:
 
 ```bash
-iptables -t nat -S DOCKER | grep 'p2p-port-forward:qbittorrent ' | sed 's/^-A/-D/' | xargs -r -L1 iptables -t nat
-iptables -S DOCKER-USER | grep 'p2p-port-forward:qbittorrent ' | sed 's/^-A/-D/' | xargs -r -L1 iptables
+iptables -t nat -S DOCKER | grep -F '"p2p-port-forward:qbittorrent"' | sed 's/^-A/-D/' | xargs -r -L1 iptables -t nat
+iptables -S DOCKER-USER | grep -F '"p2p-port-forward:qbittorrent"' | sed 's/^-A/-D/' | xargs -r -L1 iptables
 ```
 
-Replace `qbittorrent` with your `CONTAINER` name, so the rules of other copies of the script stay in place.
+Replace `qbittorrent` with your `CONTAINER` name. `iptables -S` prints the comment in double quotes, so matching the closing quote too leaves the rules of other copies of the script (such as `qbittorrent2`) in place.
 
 ---
 
