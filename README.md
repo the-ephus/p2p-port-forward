@@ -149,7 +149,7 @@ Replace `qbittorrent` with your `CONTAINER` name. `iptables -S` prints the comme
 
 ## Tested versions
 
-The script depends on how Unraid's Docker sets up its firewall chains, and that changes between releases: v0.4.0 was needed because newer Docker drops traffic to ports a container doesn't publish ([#9](https://github.com/sombreserotonin/p2p-port-forward/issues/9)). So it has been tested on these versions, and it warns (in the log and as an Unraid notification) when it starts on an Unraid release below 7.4, newer than the newest release listed in `TESTED_UNRAID`, or a beta or release candidate:
+The script depends on how Unraid's Docker sets up its firewall chains: v0.4.0 added a `DOCKER-USER` rule because without it Docker dropped the incoming connections ([#9](https://github.com/sombreserotonin/p2p-port-forward/issues/9)). So it has been tested on these versions, and it warns (in the log and as an Unraid notification) when it starts on an Unraid release below 7.4, newer than the newest release listed in `TESTED_UNRAID`, or a beta or release candidate:
 
 | Component | Tested version |
 |---|---|
@@ -164,17 +164,17 @@ To keep a working setup working, set the container's **Repository** to a tested 
 
 ## Compared with Gluetun
 
-This script works with Unraid's **VPN Manager**, which connects the Unraid server itself to your VPN provider and lets containers on `Custom: wg0` use that connection. Container VPNs such as Gluetun connect only one container's network to the provider. What that means for security:
+This script works with Unraid's **VPN Manager**, which connects the Unraid server itself to your VPN provider and lets containers on `Custom: wg0` use that connection. Container VPNs such as Gluetun connect only the containers that share Gluetun's network to the provider. What that means for security:
 
 | | VPN Manager + this script | Gluetun |
 |---|---|---|
 | Where the tunnel runs | On the Unraid host (`wg0`), shared by every container on `Custom: wg0` | Inside the Gluetun container; qBittorrent shares its network |
-| If the tunnel drops | Containers on `wg0` lose internet access (Unraid's routing kill switch) | Gluetun's firewall blocks all traffic outside the tunnel |
+| If the tunnel drops | Containers on `wg0` lose internet access (Unraid's routing kill switch) | Gluetun's firewall blocks internet traffic outside the tunnel |
 | DNS lookups | Go through the tunnel with the `--dns` setting from [Step 3](#step-3-put-the-torrent-container-on-the-tunnel); without it, to your normal DNS server outside the tunnel | Go through the tunnel |
 | Your LAN and the Unraid server | qBittorrent can reach your LAN and the Unraid web UI, SSH and SMB | Your LAN is blocked unless you allow it; the Unraid host stays reachable on its Docker bridge address |
-| Traffic arriving through the tunnel | `wg0` has no firewall: any Unraid service listening on all addresses answers on the tunnel address too | Only the forwarded port is opened |
+| Traffic arriving through the tunnel | `wg0` has no firewall of its own; ports published by Docker answer on the tunnel address | Only the forwarded port is opened |
 
-So with VPN Manager, the torrent client and the VPN provider's network sit next to your server and LAN.
+So with VPN Manager, the torrent client sits next to your server and LAN.
 
 ---
 
