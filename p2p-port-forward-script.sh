@@ -101,6 +101,11 @@ fi
         /usr/local/emhttp/webGui/scripts/notify -e "p2p-port-forward" -s "p2p-port-forward: untested Unraid release" -d "$MESSAGE" -i "warning" &>/dev/null
     fi
 
+    # The lock means no other copy runs for this container, so any rule with this script's tag is left over
+    # (from v0.4.0, or from a run whose cleanup didn't happen). Remove it now: the loop below only replaces
+    # rules once a port has been mapped, and that can keep failing.
+    clear_forwarding
+
     while true; do
 
         # Empty the log once it passes LOG_MAX_BYTES
