@@ -24,7 +24,7 @@ Maintained by [sombreserotonin](https://github.com/sombreserotonin), with thanks
 - **ProtonVPN paid plan** (or another VPN that supports NAT-PMP port forwarding)
 - **qBittorrent in an Alpine-based container** such as `linuxserver/qbittorrent` (`natpmpc` and `curl` are installed with `apk`)
 - **User Scripts** plugin
-- **unRAID 6.12+** (built-in WireGuard)
+- **Unraid 7.4 or later**. See [Tested versions](#tested-versions) for the releases it has been tested on.
 
 ---
 
@@ -41,7 +41,7 @@ Maintained by [sombreserotonin](https://github.com/sombreserotonin), with thanks
 
 1. Go to **Settings** > **VPN Manager** and click **Import Tunnel**.
 2. Upload the `.conf` file.
-3. Switch to **Advanced** view and remove any `#` from the **Peer Name**.
+3. Switch to **Advanced** view and rename the tunnel's **Local name** and the **Peer name**. They only accept letters, digits, spaces, `-` and `_`, and the import fills them from the comment lines in Proton's file (for example `FI#59`), so **Apply** stays greyed out until both are renamed.
 4. Note the **Local tunnel network pool** (for example `10.2.0.0`) and change the last number to `1` (`10.2.0.1`). This is `WGTUNNEL` in the script.
 5. Click **Apply**, set the tunnel to **Active** and turn on **Autostart**.
 
@@ -49,8 +49,9 @@ Maintained by [sombreserotonin](https://github.com/sombreserotonin), with thanks
 
 1. In the **Docker** tab, edit your torrent container.
 2. Set **Network Type** to `Custom: wg0` (or your tunnel's name). Keep the torrent port mapped as `6881` (or match `LISTENING_PORT` in the script), and apply.
-3. In qBittorrent, go to **Settings** > **Connection** and untick **Use UPnP / NAT-PMP port forwarding**. Don't set the listening port: the script changes it itself.
-4. In qBittorrent, go to **Settings** > **WebUI** and tick **Bypass authentication for clients on localhost**. The script uses this to set the listening port.
+3. Switch to **Advanced View** and add `--dns=10.2.0.1` to **Extra Parameters**. The import leaves out the `DNS` line of Proton's file, so without this the container's DNS lookups go to your normal DNS server outside the tunnel, and `apk` may be unable to install `natpmpc` ([#10](https://github.com/sombreserotonin/p2p-port-forward/issues/10)). `10.2.0.1` is Proton's DNS server inside the tunnel. Unraid's guide has the same step: https://docs.unraid.net/unraid-os/system-administration/secure-your-server/secure-your-outgoing-comms/
+4. In qBittorrent, go to **Settings** > **Connection** and untick **Use UPnP / NAT-PMP port forwarding**. Don't set the listening port: the script changes it itself.
+5. In qBittorrent, go to **Settings** > **WebUI** and tick **Bypass authentication for clients on localhost**. The script uses this to set the listening port.
 
 ### Step 4: Add the script
 
@@ -103,6 +104,8 @@ Maintained by [sombreserotonin](https://github.com/sombreserotonin), with thanks
 
 | Log message | Meaning |
 |---|---|
+| `WARNING: Not tested on Unraid ...` | This Unraid release is newer than the newest one in [Tested versions](#tested-versions), or is a beta or release candidate. The script keeps running; check that qBittorrent turns connectable, and report the result in an issue either way. |
+| `WARNING: Unraid ... is not supported` | The script needs Unraid 7.4 or later. It keeps running, but update Unraid. |
 | `ERROR: ...` | A setting at the top of the script is invalid. Fix it and run the script again. |
 | `Container 'qbittorrent' is NOT running.` | The container is stopped or restarting. The script keeps checking. |
 | `Container 'qbittorrent' not found, or Docker isn't ready yet.` | Normal for a minute after the array starts. If it keeps appearing, `CONTAINER` doesn't match any name in the list it prints. |
@@ -133,6 +136,56 @@ The script's rules are tagged with the comment `p2p-port-forward:<container>` an
 iptables -t nat -S DOCKER | grep p2p-port-forward; iptables -S DOCKER-USER | grep p2p-port-forward
 ```
 
+The script removes its rules within a few seconds of being aborted or stopped, and within one `INTERVAL` of the container stopping, because a stopped container's IP address can be given to another container. (A small watcher process does the cleanup, because User Scripts' **Abort Script** ends the script with `kill -9`, which the script itself can't react to.) To remove them by hand:
+
+```bash
+iptables -t nat -S DOCKER | grep -F '"p2p-port-forward:qbittorrent"' | sed 's/^-A/-D/' | xargs -r -L1 iptables -t nat
+iptables -S DOCKER-USER | grep -F '"p2p-port-forward:qbittorrent"' | sed 's/^-A/-D/' | xargs -r -L1 iptables
+```
+
+Replace `qbittorrent` with your `CONTAINER` name. `iptables -S` prints the comment in double quotes, so matching the closing quote too leaves the rules of other copies of the script (such as `qbittorrent2`) in place.
+
+---
+
+## Tested versions
+
+The script depends on how Unraid's Docker sets up its firewall chains: v0.4.0 added a `DOCKER-USER` rule because without it Docker dropped the incoming connections ([#9](https://github.com/sombreserotonin/p2p-port-forward/issues/9)). So it has been tested on these versions, and it warns (in the log and as an Unraid notification) when it starts on an Unraid release below 7.4, newer than the newest release listed in `TESTED_UNRAID`, or a beta or release candidate:
+
+| Component | Tested version |
+|---|---|
+| Unraid | 7.4.0 and 7.4.1 (Docker 29.8.2, iptables 1.8.13 legacy) |
+| qBittorrent image | `lscr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls491` |
+| `natpmpc` | libnatpmp 20230423 from Alpine 3.24 (installed by the script) |
+| VPN | ProtonVPN WireGuard config with NAT-PMP |
+
+To keep a working setup working, set the container's **Repository** to a tested tag instead of `latest`, and update Unraid and the image when a new combination has been confirmed. If it works for you on another release, open an issue with the version line from the start of the log so it can be added. Until then, you can add the release to `TESTED_UNRAID` (for example `TESTED_UNRAID="7.4.0 7.4.1 7.5.0"`) to stop the warning.
+
+---
+
+## Compared with Gluetun
+
+This script works with Unraid's **VPN Manager**, which connects the Unraid server itself to your VPN provider and lets containers on `Custom: wg0` use that connection. Container VPNs such as Gluetun connect only the containers that share Gluetun's network to the provider. What that means for security:
+
+| | VPN Manager + this script | Gluetun |
+|---|---|---|
+| Where the tunnel runs | On the Unraid host (`wg0`), shared by every container on `Custom: wg0` | Inside the Gluetun container; qBittorrent shares its network |
+| If the tunnel drops | Containers on `wg0` lose internet access (Unraid's routing kill switch) | Gluetun's firewall blocks internet traffic outside the tunnel |
+| DNS lookups | Go through the tunnel with the `--dns` setting from [Step 3](#step-3-put-the-torrent-container-on-the-tunnel); without it, to your normal DNS server outside the tunnel | Go through the tunnel |
+| Your LAN and the Unraid server | qBittorrent can reach your LAN and the Unraid web UI, SSH and SMB | Your LAN is blocked unless you allow it; the Unraid host stays reachable on its Docker bridge address |
+| Traffic arriving through the tunnel | `wg0` has no firewall of its own; ports published by Docker answer on the tunnel address | Only the forwarded port is opened |
+
+So with VPN Manager, the torrent client sits next to your server and LAN.
+
+---
+
+## Remote access is a different tunnel
+
+The tunnel this script uses is an outgoing VPN for containers. It is not a way to reach your server from outside, and the forwarded port should only ever reach qBittorrent. Unraid's docs say: "Never expose the WebGUI directly to the internet. Instead, use secure remote access solutions: Tailscale is a recommended option" (https://docs.unraid.net/unraid-os/system-administration/secure-your-server/security-fundamentals/). The options:
+
+- **Tailscale**, built into Unraid 7: needs no port opened on your router, and can share single containers instead of the whole server. https://docs.unraid.net/unraid-os/system-administration/secure-your-server/tailscale/ and https://tailscale.com/docs/integrations/unraid
+- **VPN Manager's "Remote access to server" or "Remote access to LAN"**: a separate tunnel with its own peers. It needs a UDP port forwarded from your router to the server, and every peer can reach the web UI, SSH and shares like a device on your LAN ("VPN access is similar to physical network access, so only authorize trusted devices", https://docs.unraid.net/unraid-os/system-administration/secure-your-server/wireguard/).
+- **Your router's own VPN server**, if it has one: the open port and the VPN endpoint stay on the router instead of the server.
+
 ---
 
 ## Upgrading from v0.2.0, v0.3.0 or v0.3.1
@@ -145,6 +198,14 @@ iptables -t nat -S DOCKER | grep p2p-port-forward; iptables -S DOCKER-USER | gre
 ---
 
 ## Changelog
+
+### Unreleased
+
+- Removes its firewall rules when it is aborted (including with User Scripts' Abort button), and while the container is stopped or being recreated, so a new container that gets the same IP address doesn't receive the forwarded traffic.
+- Removes rules left over from an earlier run (or from v0.4.0) when it starts.
+- Deletes its rules by their full rule instead of by line number, so two copies of the script (one per container) clearing at the same moment can't delete each other's rules or Docker's.
+- Requires Unraid 7.4 or later. Logs the Unraid, Docker and iptables versions at start, and shows a warning notification on releases below 7.4 and on releases newer than the newest tested one. New setting: `TESTED_UNRAID`.
+- README: the `--dns` step, VPN Manager's name rules, tested versions, a short comparison with Gluetun, and remote access options.
 
 ### v0.4.0
 
